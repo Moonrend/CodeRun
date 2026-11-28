@@ -120,7 +120,7 @@ class AdminService {
       const runnerToken = await authService.getRunnerToken();
       this.logRequest("POST", url, systemInfo);
       const response = await axios.post(url, systemInfo, {
-        headers: { Authorization: `Bearer ${runnerToken}` },
+        headers: { runner_token: runnerToken },
       });
       this.logResponse("POST", url, response);
 
@@ -144,7 +144,7 @@ class AdminService {
       const runnerToken = await authService.getRunnerToken();
       this.logRequest("GET", url);
       const response = await axios.get(url, {
-        headers: { Authorization: `Bearer ${runnerToken}` },
+        headers: { runner_token: runnerToken },
       });
       this.logResponse("GET", url, response);
 

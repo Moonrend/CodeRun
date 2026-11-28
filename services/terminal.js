@@ -1,6 +1,5 @@
 const Docker = require("dockerode");
 const WebSocket = require("ws");
-const url = require('url');
 const path = require('path');
 
 // 配置Docker连接
@@ -16,7 +15,6 @@ const docker = new Docker({
 });
 
 const sessionManager = require('./session-manager');
-const authService = require('./auth');
 const configStore = require('./config-store');
 
 // Get custom image from config
@@ -339,33 +337,8 @@ class TerminalService {
   }
 
   async handleConnection(ws, req) {
-    // 验证token
-    try {
-      const query = url.parse(req.url, true).query;
-      const token = query.token;
-
-      if (!token) {
-        throw new Error('No token provided');
-      }
-
-      await new Promise((resolve, reject) => {
-        authService.validateToken(
-          { headers: { authorization: `Bearer ${token}` } },
-          {
-            status: () => ({
-              json: (data) => reject(new Error(data.error))
-            })
-          },
-          resolve
-        );
-      });
-    } catch (error) {
-      console.error("[TerminalService] ❌ 认证失败:", error);
-      ws.close(1008, "Authentication failed");
-      return;
-    }
-
-    const { userid, fingerprint } = req.user;
+    const { userid, sessionId } = req.user;
+    const fingerprint = null;
     console.log(`[TerminalService] 🔌 用户的新终端连接请求, 用户ID: ${userid}, 指纹: ${fingerprint}`);
 
     // 检查并终止现有会话
@@ -381,18 +354,35 @@ class TerminalService {
 
     let container = null;
     let stream = null;
+    let session = null;
 
     try {
       container = await this.getContainer(userid, fingerprint);
 
       // Create session before stream to ensure proper cleanup
-      const session = sessionManager.addSession(userid, fingerprint, ws, container);
+      session = sessionManager.addSession(userid, fingerprint, ws, container);
 
       // Prepare exec and stream in parallel with session creation
+      ws.once("close", () => sessionManager.terminateSession(session));
+      ws.once("error", () => sessionManager.terminateSession(session));
       stream = await this.prepareExec(container);
+      if (ws.readyState !== WebSocket.OPEN) {
+        stream.destroy();
+        await sessionManager.terminateSession(session);
+        return;
+      }
 
       // Handle WebSocket messages (stdin)
       ws.on("message", (data) => {
+        const message = data.toString();
+        if (message.startsWith('{')) {
+          let control;
+          try { control = JSON.parse(message); } catch {}
+          if (control?.type === 'terminal.terminate') {
+            if (control.session_id === sessionId) sessionManager.terminateSession(session);
+            return;
+          }
+        }
         if (stream && stream.writable) {
           try {
             stream.write(data);
@@ -432,17 +422,6 @@ class TerminalService {
         }
       );
 
-      // Handle WebSocket events
-      ws.on("close", async () => {
-        console.log(`[TerminalService] 🔌 连接关闭, 用户ID: ${userid}`);
-        await sessionManager.terminateSession(session);
-      });
-
-      ws.on("error", async (error) => {
-        console.error(`[TerminalService] ❌ WebSocket错误, 用户ID: ${userid}:`, error);
-        await sessionManager.terminateSession(session);
-      });
-
       stream.on("end", async () => {
         console.log(`[TerminalService] 📤 流结束, 用户ID: ${userid}`);
         await sessionManager.terminateSession(session);
@@ -458,7 +437,9 @@ class TerminalService {
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.close(1011);
       }
-      if (container) {
+      if (session) {
+        await sessionManager.terminateSession(session);
+      } else if (container) {
         try {
           await container.remove({ force: true });
         } catch (removeError) {

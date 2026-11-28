@@ -40,30 +40,22 @@ app.use(function(err, req, res, next) {
 
 // WebSocket服务器设置
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server });
+const wss = new WebSocket.Server({ noServer: true });
+const { redeemTerminalProtocol } = require('./services/terminal-auth');
 
-wss.on('connection', async (ws, req) => {
+server.on('upgrade', async (req, socket, head) => {
+  let user;
   try {
-    // 解析token
-    const url = new URL(req.url, `http://${req.headers.host}`);
-    const token = url.searchParams.get('token');
-
-    // 验证token
-    req.headers.authorization = `Bearer ${token}`;
-    await new Promise((resolve, reject) => {
-      authService.validateToken(
-        req,
-        { status: () => ({ json: (data) => reject(new Error(data.error)) }) },
-        resolve
-      );
-    });
-
-    // 处理终端连接
-    await terminalService.handleConnection(ws, req);
-  } catch (error) {
-    console.error('WebSocket连接错误:', error);
-    ws.close(1008, 'Authentication failed');
+    user = await redeemTerminalProtocol(req, authService);
+  } catch {
+    // Avoid logging the WebSocket subprotocol or runner credential.
   }
+  if (!user || socket.destroyed) {
+    if (!socket.destroyed) socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+    return;
+  }
+  req.user = user;
+  wss.handleUpgrade(req, socket, head, ws => terminalService.handleConnection(ws, req));
 });
 
 module.exports = { app, server };
