@@ -64,6 +64,8 @@ class SessionManager {
 
   // 终止单个会话
   async terminateSession(session) {
+    if (session.terminating) return;
+    session.terminating = true;
     try {
       // 关闭WebSocket连接
       if (session.ws && session.ws.readyState === WebSocket.OPEN) {

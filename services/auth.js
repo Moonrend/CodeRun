@@ -71,7 +71,7 @@ class AuthService {
   }
 
   async getRunnerConfig() {
-    if (this.runnerConfig) {
+    if (this.runnerConfig && this.runnerToken && this.deviceId) {
       return this.runnerConfig;
     }
 
@@ -87,13 +87,15 @@ class AuthService {
       console.log("[AuthService] 🔑 获取Runner配置...");
       const response = await axios.post(
         `${authSite}/coderun/register`,
-        { device_name: deviceName, auth_token: authToken },
+        { device_name: deviceName, auth_token: authToken, request_url: process.env.RUNNER_REQUEST_URL || "" },
         { headers: { Authorization: `Bearer ${authToken}` } }
       );
 
-      this.runnerConfig = response.data;
-      this.runnerToken = response.data.token;
-      this.deviceId = response.data.deviceId;
+      const {success, runner_token, device_id} = response.data;
+      if (!success || !runner_token || !device_id) throw new Error("Invalid runner registration response");
+      this.runnerConfig = {};
+      this.runnerToken = runner_token;
+      this.deviceId = device_id;
       this.lastUpdated = new Date();
 
       // Update JWT secret from runner config if available
